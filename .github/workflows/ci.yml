@@ -1,0 +1,341 @@
+# .github/workflows/ci.yml
+# © 2026 CYBERDUDEBIVASH Ecosystem (Bivash Kumar) – All Rights Reserved
+# CI/CD Pipeline: Test → Lint → Build → Security Scan → Docker Push
+#
+# Triggers:
+#   push  → dev/*, feature/*, hotfix/*
+#   PR    → main, dev/mcp-production-upgrade
+
+name: MCP Server CI/CD
+
+on:
+  push:
+    branches: ["dev/**", "feature/**", "hotfix/**", "main"]
+  pull_request:
+    branches: ["main", "dev/mcp-production-upgrade"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "20"
+  REGISTRY: ghcr.io
+  IMAGE_BACKEND: ghcr.io/${{ github.repository_owner }}/cyberdudebivash-mcp-backend
+  IMAGE_FRONTEND: ghcr.io/${{ github.repository_owner }}/cyberdudebivash-mcp-frontend
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# JOB 1: BACKEND TESTS + LINT
+# ═══════════════════════════════════════════════════════════════════════════════
+jobs:
+  backend-test:
+    name: Backend — Test & Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio pytest-cov pytest-timeout ruff
+
+      - name: Lint with Ruff
+        run: |
+          ruff check . --select E,W,F,I --ignore E501,W503 --output-format github
+        continue-on-error: false
+
+      - name: Static import validation
+        env:
+          DB_URL: sqlite:///:memory:
+          SECRET_KEY: ci-test-secret-key-at-least-32-chars-long
+          ADMIN_PASSWORD: CiAdmin@2026!
+          ANALYST_PASSWORD: CiAnalyst@2026!
+          REDIS_HOST: localhost
+        run: |
+          python -c "
+          import sys; sys.path.insert(0, '.')
+          import database, mcp_engine, app, tasks
+          print('Static import: OK')
+          "
+
+      - name: Run all unit + integration tests
+        env:
+          DB_URL: sqlite:///:memory:
+          SECRET_KEY: ci-test-secret-key-at-least-32-chars-long
+          ADMIN_PASSWORD: CiAdmin@2026!
+          ANALYST_PASSWORD: CiAnalyst@2026!
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+        run: |
+          python -m pytest ../tests/test_mcp.py \
+            -v --tb=short \
+            --timeout=90 \
+            --cov=. \
+            --cov-report=xml:../coverage.xml \
+            --cov-report=term-missing \
+            -p no:xdist
+
+      - name: Upload coverage report
+        uses: codecov/codecov-action@v4
+        with:
+          file: ./coverage.xml
+          flags: backend
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# JOB 2: FRONTEND BUILD
+# ═══════════════════════════════════════════════════════════════════════════════
+  frontend-build:
+    name: Frontend — Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline
+
+      - name: Lint
+        run: npm run lint --if-present
+
+      - name: Build production bundle
+        env:
+          VITE_API_URL: https://mcp.cyberdudebivash.in
+        run: npm run build
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist-${{ github.sha }}
+          path: frontend/dist/
+          retention-days: 7
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# JOB 3: SECURITY SCAN (Bandit + Safety)
+# ═══════════════════════════════════════════════════════════════════════════════
+  security-scan:
+    name: Security — SAST & Dependency Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [backend-test]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install security tools
+        run: pip install bandit safety
+
+      - name: SAST — Bandit
+        run: |
+          bandit -r backend/ \
+            --exclude backend/tests,backend/migrations \
+            -ll \
+            -f json \
+            -o bandit-report.json \
+            || true
+          bandit -r backend/ \
+            --exclude backend/tests,backend/migrations \
+            -ll \
+            -f txt
+
+      - name: Dependency audit — Safety
+        run: |
+          safety check \
+            --file backend/requirements.txt \
+            --output text \
+            || true
+
+      - name: Upload Bandit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-report-${{ github.sha }}
+          path: bandit-report.json
+          retention-days: 30
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# JOB 4: DOCKER BUILD & PUSH (only on main or dev/mcp-production-upgrade)
+# ═══════════════════════════════════════════════════════════════════════════════
+  docker-build:
+    name: Docker — Build & Push
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [backend-test, frontend-build, security-scan]
+    if: |
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev/mcp-production-upgrade')
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata — Backend
+        id: meta-backend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_BACKEND }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Extract metadata — Frontend
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_FRONTEND }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build & push — Backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist-${{ github.sha }}
+          path: frontend/dist
+
+      - name: Build & push — Frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64
+
+      - name: Summary
+        run: |
+          echo "### Docker Images Published 🚀" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | Tags |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Backend  | \`${{ steps.meta-backend.outputs.tags }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Frontend | \`${{ steps.meta-frontend.outputs.tags }}\` |" >> $GITHUB_STEP_SUMMARY
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# JOB 5: DEPLOY (SSH to production — only on main)
+# ═══════════════════════════════════════════════════════════════════════════════
+  deploy-production:
+    name: Deploy — mcp.cyberdudebivash.in
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [docker-build]
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: https://mcp.cyberdudebivash.in
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          port: ${{ secrets.PROD_PORT || 22 }}
+          timeout: 120s
+          script: |
+            set -e
+            cd /opt/cyberdudebivash-mcp
+
+            echo "📥 Pulling latest images..."
+            docker compose pull
+
+            echo "🔄 Rolling update..."
+            docker compose up -d --remove-orphans
+
+            echo "🧹 Pruning stale images..."
+            docker image prune -f
+
+            echo "✅ Health check..."
+            sleep 10
+            curl -sf https://mcp.cyberdudebivash.in/api/v1/health | python3 -c "
+            import sys, json
+            d = json.load(sys.stdin)
+            assert d['status'] in ('operational', 'degraded'), f'Bad status: {d}'
+            assert d['version'] == '4.0.0', f'Wrong version: {d}'
+            print('Health check passed:', d['status'])
+            "
+
+            echo "🚀 Deployment complete → mcp.cyberdudebivash.in"

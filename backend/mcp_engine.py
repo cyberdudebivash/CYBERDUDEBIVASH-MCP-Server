@@ -17,7 +17,7 @@ class MCPEngine:
     - Full audit trail
     """
 
-    VERSION = "3.0.0"
+    VERSION = "4.0.0"
 
     def __init__(self):
         self._registry: Dict[str, Callable] = {}
@@ -79,11 +79,18 @@ class MCPEngine:
     def list_tools(self) -> List[str]:
         return list(self._registry.keys())
 
-    def tool_info(self) -> List[dict]:
-        return [{"name": k, **v, "exec_count": self._exec_count.get(k, 0)} for k, v in self._metadata.items()]
+    def tool_info(self) -> Dict[str, dict]:
+        """Return tool metadata keyed by tool name (dict, not list)."""
+        return {k: {**v, "exec_count": self._exec_count.get(k, 0)} for k, v in self._metadata.items()}
 
     def stats(self) -> dict:
-        return {"total_tools": len(self._registry), "exec_counts": dict(self._exec_count), "version": self.VERSION}
+        total = sum(self._exec_count.values())
+        return {
+            "total_tools":      len(self._registry),
+            "total_executions": total,
+            "exec_counts":      dict(self._exec_count),
+            "version":          self.VERSION,
+        }
 
     def _cache_key(self, tool: str, args: dict) -> str:
         raw = f"{tool}:{json.dumps(args, sort_keys=True, default=str)}"
@@ -158,7 +165,8 @@ class MCPEngine:
 
         n = len(logs)
         contamination = min(0.15, max(0.01, max(1.0/n, 0.05)))
-        model = IsolationForest(contamination=contamination, n_estimators=200, random_state=42, n_jobs=-1)
+        # n_estimators=50 balances speed vs. accuracy for production inference
+        model = IsolationForest(contamination=contamination, n_estimators=50, random_state=42, n_jobs=1)
         preds = model.fit_predict(data_scaled)
         scores = model.score_samples(data_scaled)
 
@@ -521,7 +529,7 @@ class MCPEngine:
         iocs["cves"]    = list(set(re.findall(r'CVE-\d{4}-\d{4,7}', text, re.IGNORECASE)))
 
         total = sum(len(v) for v in iocs.values())
-        return {"iocs": iocs, "total_count": total, "has_iocs": total > 0}
+        return {"iocs": iocs, "total_count": total, "total_iocs": total, "has_iocs": total > 0}
 
     # ─── Tool: Risk Score ────────────────────────────────────────────────────
 
