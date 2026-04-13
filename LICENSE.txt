@@ -1,0 +1,16 @@
+CYBERDUDEBIVASH Proprietary License v1.0 (2026)
+
+Copyright © 2026 CYBERDUDEBIVASH Ecosystem (Bivash Kumar). All rights reserved.
+
+This software and its source code are proprietary and confidential.  
+Use, reproduction, distribution, modification, or disclosure is prohibited without express written permission from CYBERDUDEBIVASH.
+
+- Evaluation/Non-Production Use: Limited free license for testing only (by invitation).  
+- Commercial/Production Use: Requires paid subscription/license agreement.  
+- Enterprise Deployment: Custom licensing available upon request.
+
+NO WARRANTY, EXPRESS OR IMPLIED. USE AT YOUR OWN RISK.  
+CYBERDUDEBIVASH reserves all rights not expressly granted.
+
+Contact: iambivash@cyberdudebivash.com  
+Bhubaneswar, Odisha, India

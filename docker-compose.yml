@@ -1,0 +1,133 @@
+version: "3.9"
+
+# © 2026 CYBERDUDEBIVASH Ecosystem (Bivash Kumar) – All Rights Reserved
+# Production Docker Compose – MCP Server Full Stack
+
+services:
+
+  # ── Backend API ──────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: cyberdudebivash/mcp-backend:2.0.0
+    container_name: mcp_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-cyberdudebivash-change-in-prod-2026}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-CyberSecure@2026!}
+      - MCP_API_KEY=${MCP_API_KEY:-cyberdb-api-key-change-me}
+      - DB_URL=postgresql://${POSTGRES_USER:-user}:${POSTGRES_PASSWORD:-pass}@db:5432/${POSTGRES_DB:-mcp}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASS=${REDIS_PASS:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,https://mcp.cyberdudebivash.in}
+      - TOKEN_EXPIRE_MINUTES=60
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; r=httpx.get('http://localhost:8000/api/v1/health',timeout=5); exit(0 if r.status_code==200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/rules:/app/rules
+      - ./backend/models:/app/models
+    networks:
+      - mcp_net
+
+  # ── Celery Worker ────────────────────────────────────────────────────────────
+  celery_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: cyberdudebivash/mcp-backend:2.0.0
+    container_name: mcp_celery
+    restart: unless-stopped
+    command: celery -A tasks worker --loglevel=info --concurrency=4
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-cyberdudebivash-change-in-prod-2026}
+      - DB_URL=postgresql://${POSTGRES_USER:-user}:${POSTGRES_PASSWORD:-pass}@db:5432/${POSTGRES_DB:-mcp}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASS=${REDIS_PASS:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/rules:/app/rules
+    networks:
+      - mcp_net
+
+  # ── Frontend ─────────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: cyberdudebivash/mcp-frontend:2.0.0
+    container_name: mcp_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    environment:
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://backend:8000}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - mcp_net
+
+  # ── PostgreSQL ───────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: mcp_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pass}
+      POSTGRES_DB: ${POSTGRES_DB:-mcp}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-user} -d ${POSTGRES_DB:-mcp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mcp_net
+
+  # ── Redis ────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: mcp_redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      ${REDIS_PASS:+--requirepass ${REDIS_PASS}}
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mcp_net
+
+volumes:
+  db_data:
+    driver: local
+
+networks:
+  mcp_net:
+    driver: bridge

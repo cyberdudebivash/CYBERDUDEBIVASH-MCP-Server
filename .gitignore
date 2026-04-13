@@ -1,0 +1,62 @@
+# CYBERDUDEBIVASH MCP Server – Git Ignore
+# © 2026 CYBERDUDEBIVASH Ecosystem (Bivash Kumar) – All Rights Reserved
+
+# Environment secrets – NEVER commit
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+venv/
+env/
+.venv/
+pip-wheel-metadata/
+
+# ML Models (large binaries)
+backend/models/*.pkl
+backend/models/*.h5
+backend/models/*.joblib
+
+# Logs
+backend/logs/
+*.log
+
+# Node / Frontend
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.env.local
+frontend/.env.production
+
+# Test artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+*.pytest_cache
+.mypy_cache/
+
+# Docker volumes
+db_data/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Certificates
+*.pem
+*.key
+*.crt

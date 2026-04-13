@@ -1,0 +1,31 @@
+# frontend/Dockerfile
+# © 2026 CYBERDUDEBIVASH Ecosystem – All Rights Reserved
+# Production Multi-Stage Build – Next.js + Nginx
+
+# Build stage
+FROM node:20-alpine AS build
+
+WORKDIR /app
+
+# Copy package files first (cache layer)
+COPY package*.json ./
+RUN npm ci
+
+# Copy source & build
+COPY . .
+RUN npm run build
+
+# Production stage – Nginx (secure & lightweight)
+FROM nginx:alpine
+
+# Copy built static files
+COPY --from=build /app/out /usr/share/nginx/html
+
+# Copy custom nginx config (zero-trust headers, security)
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# Expose port
+EXPOSE 80
+
+# Run nginx
+CMD ["nginx", "-g", "daemon off;"]
